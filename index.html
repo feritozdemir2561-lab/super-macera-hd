@@ -38,7 +38,7 @@
 
   #gp-badge {
     position: fixed; bottom: 10px; left: 12px; z-index: 25;
-    background: rgba(10, 15, 30, 0.72); color: #94a3b8;
+    background: rgba(10, 15, 30, 0.78); color: #94a3b8;
     border: 1px solid rgba(255,255,255,0.16);
     padding: 5px 10px; border-radius: 8px;
     font-size: 11px; font-family: monospace; pointer-events: none;
@@ -148,7 +148,7 @@
 <div id="menu-screen" class="overlay">
   <div class="panel">
     <h1>SÜPER MACERA HD</h1>
-    <div class="subtitle">10 Bölüm • Logitech F710 &amp; Android TV Destekli</div>
+    <div class="subtitle">10 Bölüm • Logitech F710 (Çoklu Slot) &amp; Android TV Destekli</div>
 
     <div class="btn-row" id="diff-row">
       <button class="btn diff" data-diff="easy">KOLAY</button>
@@ -319,11 +319,10 @@
   let pausePressedPrev = false;
   let confirmPressedPrev = false;
 
-  // Gamepad bağlantı olayları
   window.addEventListener('gamepadconnected', (e) => {
     gpBadge.classList.add('connected');
-    const shortId = (e.gamepad.id || 'Oyun Kolu').slice(0, 26);
-    gpBadge.textContent = `🎮 Bağlı: ${shortId}`;
+    const shortId = (e.gamepad.id || 'Oyun Kolu').slice(0, 24);
+    gpBadge.textContent = `🎮 Bağlı [Slot ${e.gamepad.index}]: ${shortId}`;
     showToast(`🎮 Kol Algılandı: ${shortId}`);
   });
   window.addEventListener('gamepaddisconnected', () => {
@@ -517,42 +516,52 @@
   bindTouch('t-right', 'right');
   bindTouch('t-jump', 'jump');
 
-  // Logitech F710 (XInput + DirectInput) geliştirilmiş okuyucu
+  // Tüm slotları tarar, sanal/kumanda cihazlarını atlayıp gerçek kolu (Logitech F710) seçer
   function readGamepad() {
     const gps = navigator.getGamepads ? navigator.getGamepads() : [];
-    const gp = Array.from(gps).find(g => g && g.connected);
-    if (!gp) {
+    const list = [];
+    for (let i = 0; i < gps.length; i++) {
+      if (gps[i] && gps[i].connected) list.push(gps[i]);
+    }
+    if (list.length === 0) {
       return { left:false, right:false, jump:false, pause:false, confirm:false };
+    }
+
+    let gp = list.find(g => {
+      const bPress = (g.buttons || []).some(b => b && (b.pressed || b.value > 0.5));
+      const aMove  = (g.axes || []).some(a => Math.abs(a) > 0.35);
+      return bPress || aMove;
+    });
+    if (!gp) {
+      gp = list.find(g => /logitech|f710|xbox|xinput|gamepad|wireless/i.test(g.id || ''));
+    }
+    if (!gp) {
+      gp = list.slice().sort((a, b) => (b.buttons?.length || 0) - (a.buttons?.length || 0))[0];
     }
 
     const ax = gp.axes || [];
     const btn = gp.buttons || [];
     const pressed = (i) => !!(btn[i] && (btn[i].pressed || btn[i].value > 0.5));
 
-    // Sol Analog + Sağ Analog + D-Pad eksenleri (XInput & DirectInput)
     const axLeft  = (ax[0] < -0.35) || (ax[4] < -0.5) || (ax[6] < -0.5);
     const axRight = (ax[0] >  0.35) || (ax[4] >  0.5) || (ax[6] >  0.5);
-    // DirectInput Hat Switch (axes[9] -> -1 yukarı, 0.71 sol, -0.43 sağ vb.)
     const hat = (ax.length > 9) ? ax[9] : 9;
     const hatLeft  = (hat > 0.6 && hat < 1.01) || (hat > 0.25 && hat < 0.65);
     const hatRight = (hat > -0.8 && hat < -0.2);
 
     const left  = axLeft  || hatLeft  || pressed(14);
     const right = axRight || hatRight || pressed(15);
+    const jump  = pressed(0) || pressed(1) || pressed(2) || pressed(3) ||
+                  pressed(4) || pressed(5) || pressed(12) ||
+                  (ax[1] < -0.6) || (ax[7] < -0.5);
 
-    // Zıplama: A(0), B(1), X(2), Y(3), LB(4), RB(5), D-Pad Up(12), Analog Yukarı
-    const jump = pressed(0) || pressed(1) || pressed(2) || pressed(3) ||
-                 pressed(4) || pressed(5) || pressed(12) ||
-                 (ax[1] < -0.6) || (ax[7] < -0.5);
-
-    const pause = pressed(9) || pressed(8); // START veya BACK
+    const pause = pressed(9) || pressed(8);
     const confirm = pressed(0) || pressed(1);
 
-    // Canlı durum göstergesi
     const activeBtns = [];
     for (let i = 0; i < btn.length; i++) if (pressed(i)) activeBtns.push(i);
     gpBadge.classList.add('connected');
-    gpBadge.textContent = `🎮 ${(gp.id || 'F710').slice(0,18)} | Tuş:[${activeBtns.join(',')||'-'}] | Yön:${left?'◀':right?'▶':'·'} | A0:${(ax[0]||0).toFixed(1)}`;
+    gpBadge.textContent = `🎮 [Slot ${gp.index}/${list.length}] ${(gp.id || 'Kol').slice(0,18)} | Tuş:[${activeBtns.join(',')||'-'}] | Yön:${left?'◀':right?'▶':'·'} | A0:${(ax[0]||0).toFixed(1)}`;
 
     return { left, right, jump, pause, confirm };
   }
@@ -972,27 +981,3 @@
       ctx.lineTo(x, baseY - Math.abs(Math.sin((x + offset) * 0.0045)) * height);
     }
     ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
-  }
-
-  function roundRect(x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-  }
-
-  loadSave();
-  diffKey = saveData.diff || 'normal';
-  document.querySelectorAll('.diff').forEach(b => b.classList.toggle('active', b.dataset.diff === diffKey));
-  setScreen('menu');
-
-  let last = performance.now();
-  function loop(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now; update(dt); draw(); requestAnimationFrame(loop);
-  }
-  requestAnimationFrame(loop);
-})();
-</script>
-</body>
-</html>
