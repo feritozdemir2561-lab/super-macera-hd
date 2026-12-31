@@ -36,6 +36,15 @@
   }
   .icon-btn:hover, .icon-btn:focus { background: rgba(255,255,255,0.22); transform: scale(1.08); outline: none; }
 
+  #gp-badge {
+    position: fixed; bottom: 10px; left: 12px; z-index: 25;
+    background: rgba(10, 15, 30, 0.72); color: #94a3b8;
+    border: 1px solid rgba(255,255,255,0.16);
+    padding: 5px 10px; border-radius: 8px;
+    font-size: 11px; font-family: monospace; pointer-events: none;
+  }
+  #gp-badge.connected { color: #4ade80; border-color: rgba(74,222,128,0.45); }
+
   #toast {
     position: fixed; top: 62px; right: 16px; z-index: 30;
     background: rgba(22, 163, 74, 0.92); color: #fff;
@@ -133,12 +142,13 @@
   </div>
 </div>
 
+<div id="gp-badge">🎮 Kol bekleniyor... (Bir tuşa bas)</div>
 <div id="toast">✓ Kaydedildi</div>
 
 <div id="menu-screen" class="overlay">
   <div class="panel">
     <h1>SÜPER MACERA HD</h1>
-    <div class="subtitle">10 Bölüm • Android TV Kumandası &amp; Oyun Kolu Destekli</div>
+    <div class="subtitle">10 Bölüm • Logitech F710 &amp; Android TV Destekli</div>
 
     <div class="btn-row" id="diff-row">
       <button class="btn diff" data-diff="easy">KOLAY</button>
@@ -216,6 +226,7 @@
   const SAVE_KEY = 'super_macera_hd_save_v2';
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
+  const gpBadge = document.getElementById('gp-badge');
 
   let audioCtx = null;
   let muted = false;
@@ -285,7 +296,7 @@
     const t = document.getElementById('toast');
     t.textContent = msg; t.classList.add('show');
     clearTimeout(t._to);
-    t._to = setTimeout(() => t.classList.remove('show'), 2200);
+    t._to = setTimeout(() => t.classList.remove('show'), 2500);
   }
 
   let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 2);
@@ -307,6 +318,18 @@
   let jumpPressedPrev = false;
   let pausePressedPrev = false;
   let confirmPressedPrev = false;
+
+  // Gamepad bağlantı olayları
+  window.addEventListener('gamepadconnected', (e) => {
+    gpBadge.classList.add('connected');
+    const shortId = (e.gamepad.id || 'Oyun Kolu').slice(0, 26);
+    gpBadge.textContent = `🎮 Bağlı: ${shortId}`;
+    showToast(`🎮 Kol Algılandı: ${shortId}`);
+  });
+  window.addEventListener('gamepaddisconnected', () => {
+    gpBadge.classList.remove('connected');
+    gpBadge.textContent = '🎮 Kol bağlantısı kesildi';
+  });
 
   function resize() {
     W = window.innerWidth; H = window.innerHeight;
@@ -494,17 +517,43 @@
   bindTouch('t-right', 'right');
   bindTouch('t-jump', 'jump');
 
+  // Logitech F710 (XInput + DirectInput) geliştirilmiş okuyucu
   function readGamepad() {
     const gps = navigator.getGamepads ? navigator.getGamepads() : [];
     const gp = Array.from(gps).find(g => g && g.connected);
-    if (!gp) return { left:false, right:false, jump:false, pause:false, confirm:false };
-    const ax0 = gp.axes[0] || 0;
-    const ax6 = gp.axes[6] || 0;
-    const left = ax0 < -0.35 || ax6 < -0.5 || !!(gp.buttons[14] && gp.buttons[14].pressed);
-    const right = ax0 > 0.35 || ax6 > 0.5 || !!(gp.buttons[15] && gp.buttons[15].pressed);
-    const jump = !!((gp.buttons[0] && gp.buttons[0].pressed) || (gp.buttons[1] && gp.buttons[1].pressed) || (gp.buttons[2] && gp.buttons[2].pressed) || (gp.buttons[12] && gp.buttons[12].pressed));
-    const pause = !!(gp.buttons[9] && gp.buttons[9].pressed);
-    const confirm = !!(gp.buttons[0] && gp.buttons[0].pressed);
+    if (!gp) {
+      return { left:false, right:false, jump:false, pause:false, confirm:false };
+    }
+
+    const ax = gp.axes || [];
+    const btn = gp.buttons || [];
+    const pressed = (i) => !!(btn[i] && (btn[i].pressed || btn[i].value > 0.5));
+
+    // Sol Analog + Sağ Analog + D-Pad eksenleri (XInput & DirectInput)
+    const axLeft  = (ax[0] < -0.35) || (ax[4] < -0.5) || (ax[6] < -0.5);
+    const axRight = (ax[0] >  0.35) || (ax[4] >  0.5) || (ax[6] >  0.5);
+    // DirectInput Hat Switch (axes[9] -> -1 yukarı, 0.71 sol, -0.43 sağ vb.)
+    const hat = (ax.length > 9) ? ax[9] : 9;
+    const hatLeft  = (hat > 0.6 && hat < 1.01) || (hat > 0.25 && hat < 0.65);
+    const hatRight = (hat > -0.8 && hat < -0.2);
+
+    const left  = axLeft  || hatLeft  || pressed(14);
+    const right = axRight || hatRight || pressed(15);
+
+    // Zıplama: A(0), B(1), X(2), Y(3), LB(4), RB(5), D-Pad Up(12), Analog Yukarı
+    const jump = pressed(0) || pressed(1) || pressed(2) || pressed(3) ||
+                 pressed(4) || pressed(5) || pressed(12) ||
+                 (ax[1] < -0.6) || (ax[7] < -0.5);
+
+    const pause = pressed(9) || pressed(8); // START veya BACK
+    const confirm = pressed(0) || pressed(1);
+
+    // Canlı durum göstergesi
+    const activeBtns = [];
+    for (let i = 0; i < btn.length; i++) if (pressed(i)) activeBtns.push(i);
+    gpBadge.classList.add('connected');
+    gpBadge.textContent = `🎮 ${(gp.id || 'F710').slice(0,18)} | Tuş:[${activeBtns.join(',')||'-'}] | Yön:${left?'◀':right?'▶':'·'} | A0:${(ax[0]||0).toFixed(1)}`;
+
     return { left, right, jump, pause, confirm };
   }
 
